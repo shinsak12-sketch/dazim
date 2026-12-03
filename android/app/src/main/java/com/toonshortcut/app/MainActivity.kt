@@ -273,6 +273,13 @@ class MainActivity : AppCompatActivity(), MainHost {
         WebEpisodeCheck(hiddenWeb, store.domain).start(
             comics,
             onProgress = { done, total -> setProgress("확인 중… $done/$total") },
+            // 끝나는 대로 바로 반영해서 새 회차가 생기면 그 자리에서 위로 올라오게 한다.
+            onPartial = { partial ->
+                if (partial.isNotEmpty()) {
+                    for (o in partial) applyOne(o.comicId, o)
+                    render()
+                }
+            },
             onDone = { outcomes, log ->
                 applyOutcomes(comics, outcomes)
                 checking = false
@@ -319,20 +326,21 @@ class MainActivity : AppCompatActivity(), MainHost {
      */
     private fun applyOutcomes(comics: List<Comic>, outcomes: List<WebEpisodeCheck.Outcome>) {
         val byId = outcomes.associateBy { it.comicId }
-        for (c in comics) {
-            val o = byId[c.id]
-            when {
-                o == null ->
-                    store.setNext(c.id, NextStatus.FAILED, "확인하지 못했습니다")
-                o.error != null ->
-                    store.setNext(c.id, NextStatus.FAILED, o.error)
-                o.hasNext == true ->
-                    store.setNext(c.id, NextStatus.YES, null, null, o.nextPath)
-                o.hasNext == false ->
-                    store.setNext(c.id, NextStatus.NO)
-                else ->
-                    store.setNext(c.id, NextStatus.FAILED, "다음 화 버튼을 찾지 못했습니다")
-            }
+        for (c in comics) applyOne(c.id, byId[c.id])
+    }
+
+    private fun applyOne(id: String, o: WebEpisodeCheck.Outcome?) {
+        when {
+            o == null ->
+                store.setNext(id, NextStatus.FAILED, "확인하지 못했습니다")
+            o.error != null ->
+                store.setNext(id, NextStatus.FAILED, o.error)
+            o.hasNext == true ->
+                store.setNext(id, NextStatus.YES, null, null, o.nextPath)
+            o.hasNext == false ->
+                store.setNext(id, NextStatus.NO)
+            else ->
+                store.setNext(id, NextStatus.FAILED, "다음 화 버튼을 찾지 못했습니다")
         }
     }
 

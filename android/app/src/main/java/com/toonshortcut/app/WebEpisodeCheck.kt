@@ -49,6 +49,11 @@ class WebEpisodeCheck(
     private var finished = false
     /** 기준 페이지가 한 번이라도 열렸는지. 못 열었을 때만 그쪽 시간 제한을 적용한다. */
     private var baseLoaded = false
+    /** 확인 도중에 끝난 것부터 알려준다. 다 끝날 때까지 기다리지 않고 목록에 올리려고. */
+    private var onPartial: (List<Outcome>) -> Unit = {}
+    /** onPartial 로 이미 넘긴 결과 개수 */
+    private var reported = 0
+
     /** 지금까지 끝난 결과. 시간이 다 돼도 여기까지는 살린다. */
     private var lastResults: JSONArray? = null
 
@@ -66,7 +71,9 @@ class WebEpisodeCheck(
         comics: List<Comic>,
         onProgress: (done: Int, total: Int) -> Unit,
         onDone: (List<Outcome>, log: String) -> Unit,
+        onPartial: (List<Outcome>) -> Unit = {},
     ) {
+        this.onPartial = onPartial
         val log = StringBuilder()
         val tasks = JSONArray()
         for (c in comics) {
@@ -134,6 +141,13 @@ class WebEpisodeCheck(
                 onProgress(state.optInt("done", 0), total)
                 val results = state.optJSONArray("results")
                 if (results != null) lastResults = results
+                if (results != null && results.length() > reported && !state.optBoolean("finished", false)) {
+                    // 새로 끝난 것만 넘긴다. 기록은 마지막에 한 번만 쓰므로 여기서는 버리는 곳에 쓴다.
+                    val fresh = JSONArray()
+                    for (i in reported until results.length()) fresh.put(results.opt(i))
+                    reported = results.length()
+                    onPartial(toOutcomes(fresh, StringBuilder()))
+                }
                 if (state.optBoolean("finished", false) && results != null) {
                     finished = true
                     onDone(toOutcomes(results, log), log.toString())
