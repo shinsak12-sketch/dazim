@@ -52,6 +52,8 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_PATH = "path"
         /** 예비 사이트로 열 때. */
         const val EXTRA_BACKUP = "backup"
+        /** 최근 본 기록에서 열 때. 마지막으로 보던 페이지를 그대로 연다(저장된 회차는 건드리지 않는다). */
+        const val EXTRA_RESUME = "resume_path"
 
         /**
          * 페이지 안의 회차 주소를 모은다.
@@ -235,6 +237,9 @@ class ReaderActivity : AppCompatActivity() {
      */
     private var backup = false
 
+    /** 처음 한 번만 저장된 회차 대신 열 페이지. 최근 본 기록에서 들어왔을 때. */
+    private var resumePath: String? = null
+
     /** 아래 바의 회차 넘기기 버튼. 다음 회차가 없으면 흐리게 둔다. */
     private lateinit var flipButton: TextView
 
@@ -263,6 +268,7 @@ class ReaderActivity : AppCompatActivity() {
         // 작품이 있어서("71화-22a5af") 회차 번호만으로는 주소를 만들 수 없다.
         // 번호로 만드는 쪽은 그런 주소가 없을 때의 대비책이다.
         backup = intent.getBooleanExtra(EXTRA_BACKUP, false) && store.backupDomain != null
+        resumePath = intent.getStringExtra(EXTRA_RESUME)?.takeIf { it.startsWith("/") && it != "/" }
         val exactPath = intent.getStringExtra(EXTRA_PATH)
         val jumpTo = intent.getIntExtra(EXTRA_EPISODE, -1)
         if (!exactPath.isNullOrBlank()) {
@@ -979,6 +985,7 @@ class ReaderActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 swipe.isRefreshing = false
+                recordRecent()
                 if (backup) {
                     // 제목이 바뀐 뒤라야 어느 만화 페이지인지 알 수 있어서 여기서만 저장한다.
                     saveBackupPosition()
@@ -1110,7 +1117,31 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun load() {
         errorBar.visibility = View.GONE
-        web.loadUrl(currentUrl())
+        val resume = resumePath
+        resumePath = null
+        web.loadUrl(if (resume != null) SiteUrl.buildUrl(activeDomain(), resume) else currentUrl())
+    }
+
+    /**
+     * 최근 본 기록에 남긴다. 앱을 끄고 나서 "마지막에 뭘 보고 있었지" 를 찾을 수 있게
+     * 회차 페이지를 열 때마다 만화별로 마지막 페이지를 덮어쓴다.
+     */
+    private fun recordRecent() {
+        val c = comic ?: return
+        val path = web.url?.let { SiteUrl.parseInput(it) }?.path ?: return
+        if (path.isBlank() || path == "/") return
+        val label = if (backup) {
+            // 예비 사이트는 주소에 작품 이름이 없어 다른 작품 페이지까지 남기지 않게 제목을 본다.
+            if (!titleMatches(c.title, web.title.orEmpty())) return
+            Regex("""(\d+)\s*화""").find(web.title.orEmpty())?.let { "${it.groupValues[1]}화" }
+        } else {
+            // 원래 사이트에서는 회차 페이지만 남긴다. 목록·게시판 같은 곳은 빼고.
+            SiteUrl.parseEpisode(path) ?: return
+            SiteUrl.episodeLabel(path)
+        }
+        store.recordRecent(
+            RecentEntry(c.id, c.title, path, label, backup, System.currentTimeMillis()),
+        )
     }
 
     private fun bumpDomain(delta: Int) {

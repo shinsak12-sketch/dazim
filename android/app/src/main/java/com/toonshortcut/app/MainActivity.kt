@@ -189,16 +189,59 @@ class MainActivity : AppCompatActivity(), MainHost {
         render()
     }
 
+    override fun openRecent(e: RecentEntry) {
+        if (store.comics.none { it.id == e.comicId }) {
+            toast("목록에서 지운 만화입니다.")
+            return
+        }
+        if (e.backup && store.backupDomain == null) {
+            toast("예비 사이트 주소가 없습니다.")
+            return
+        }
+        startActivity(
+            Intent(this, ReaderActivity::class.java)
+                .putExtra(ReaderActivity.EXTRA_COMIC_ID, e.comicId)
+                .putExtra(ReaderActivity.EXTRA_RESUME, e.path)
+                .putExtra(ReaderActivity.EXTRA_BACKUP, e.backup),
+        )
+    }
+
+    /** 최근 본 순서대로. 누르면 마지막으로 보던 페이지가 열린다. */
+    override fun showRecent() {
+        val list = store.recent
+        if (list.isEmpty()) {
+            toast("아직 본 기록이 없습니다.")
+            return
+        }
+        val now = System.currentTimeMillis()
+        val items = list.map { e ->
+            val m = ((now - e.at) / 60_000L).coerceAtLeast(0L)
+            val ago = when {
+                m < 1 -> "방금"
+                m < 60 -> "${m}분 전"
+                m < 60 * 24 -> "${m / 60}시간 전"
+                else -> "${m / (60 * 24)}일 전"
+            }
+            e.title + (e.label?.let { " $it" } ?: "") + "  ·  " + ago + if (e.backup) " · 예비" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("최근 본 만화")
+            .setItems(items) { _, which -> openRecent(list[which]) }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
     override fun showMore() {
-        val items = arrayOf("화면 모양 바꾸기", "목록 내보내기", "목록 가져오기", "진단 기록 꺼내기", "도움말")
+        val items = arrayOf("최근 본 기록", "화면 모양 바꾸기", "목록 내보내기", "목록 가져오기", "진단 기록 꺼내기", "도움말")
         AlertDialog.Builder(this)
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> showThemeDialog()
-                    1 -> exportList()
-                    2 -> showImportDialog()
-                    3 -> shareDiagnostics()
-                    4 -> AlertDialog.Builder(this)
+                    0 -> showRecent()
+                    1 -> showThemeDialog()
+                    2 -> exportList()
+                    3 -> showImportDialog()
+                    4 -> shareDiagnostics()
+                    5 -> AlertDialog.Builder(this)
                         .setMessage(
                             "• 만화를 누르면 저장한 회차가 열립니다.\n" +
                                 "• 길게 누르면 수정·삭제 메뉴가 나옵니다.\n" +

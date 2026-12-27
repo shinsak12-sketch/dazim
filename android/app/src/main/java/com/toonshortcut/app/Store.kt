@@ -41,6 +41,20 @@ data class Comic(
     var backupLabel: String? = null,
 )
 
+/** 최근 본 기록 한 줄. 만화마다 마지막으로 연 페이지 하나만 남긴다. */
+data class RecentEntry(
+    val comicId: String,
+    val title: String,
+    /** 마지막으로 열었던 페이지 경로. 저장된 회차와 다를 수 있다(앞 회차를 다시 본 경우 등). */
+    val path: String,
+    /** "73화" 처럼 보여줄 회차. 모르면 null. */
+    val label: String?,
+    /** 예비 사이트에서 본 것인지 */
+    val backup: Boolean,
+    /** 마지막으로 본 시각 (밀리초) */
+    val at: Long,
+)
+
 /**
  * 폰 안에만 저장한다. 서버도 DB도 쓰지 않는다.
  * 목록이 크지 않아 SharedPreferences + JSON 으로 충분하다.
@@ -54,6 +68,9 @@ class Store(context: Context) {
         private const val KEY_COMICS = "comics"
         private const val KEY_COMICS_2 = "comics2"
         private const val KEY_BACKUP_DOMAIN = "backup_domain"
+        private const val KEY_RECENT = "recent"
+        private const val KEY_RECENT_2 = "recent2"
+        private const val RECENT_MAX = 30
 
         private fun domainToJson(d: SiteUrl.Domain): JSONObject = JSONObject()
             .put("head", d.head)
@@ -123,6 +140,58 @@ class Store(context: Context) {
                 .put("num", SiteUrl.clampNum(value.num))
             prefs.edit().putString(KEY_DOMAIN, o.toString()).apply()
         }
+
+    /** 최근 본 기록도 목록마다 따로 둔다. 숨긴 목록의 기록이 1번 목록에 보이면 안 된다. */
+    private val recentKey: String
+        get() = if (activeList == 1) KEY_RECENT else KEY_RECENT_2
+
+    /** 최근 본 순서. 맨 앞이 가장 최근. 지운 만화는 뺀다. */
+    val recent: List<RecentEntry>
+        get() {
+            val raw = prefs.getString(recentKey, null) ?: return emptyList()
+            val ids = comics.map { it.id }.toSet()
+            return try {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val id = o.optString("id", "")
+                    val path = o.optString("path", "")
+                    if (id !in ids || path.isEmpty()) return@mapNotNull null
+                    RecentEntry(
+                        comicId = id,
+                        title = o.optString("title", ""),
+                        path = path,
+                        label = o.optString("label", "").ifEmpty { null },
+                        backup = o.optBoolean("backup", false),
+                        at = o.optLong("at", 0L),
+                    )
+                }
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+
+    /** 같은 만화의 예전 기록은 지우고 맨 앞에 넣는다. */
+    fun recordRecent(e: RecentEntry) {
+        val raw = prefs.getString(recentKey, null)
+        val old = try {
+            if (raw == null) JSONArray() else JSONArray(raw)
+        } catch (x: Exception) {
+            JSONArray()
+        }
+        val out = JSONArray()
+        out.put(
+            JSONObject().put("id", e.comicId).put("title", e.title).put("path", e.path)
+                .put("label", e.label ?: "").put("backup", e.backup).put("at", e.at),
+        )
+        for (i in 0 until old.length()) {
+            if (out.length() >= RECENT_MAX) break
+            val o = old.optJSONObject(i) ?: continue
+            if (o.optString("id") == e.comicId) continue
+            out.put(o)
+        }
+        prefs.edit().putString(recentKey, out.toString()).apply()
+    }
 
     /** 예비 사이트 도메인. 만화마다 예비 주소를 처음 넣을 때 정해진다. */
     var backupDomain: SiteUrl.Domain?

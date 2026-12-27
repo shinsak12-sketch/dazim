@@ -56,6 +56,12 @@ interface MainHost {
 
     /** 숨긴 목록 전환. 화면마다 제목 줄에 보이지 않게 둔다. */
     fun toggleList()
+
+    /** 최근 본 기록에서 마지막으로 보던 페이지를 연다. */
+    fun openRecent(e: RecentEntry)
+
+    /** 최근 본 기록 전체. */
+    fun showRecent()
 }
 
 /**
@@ -235,6 +241,49 @@ abstract class MainScreen(
             addView(scroll, ViewGroup.LayoutParams(MATCH, MATCH))
         }
 
+    /** "방금", "5분 전", "3시간 전", "2일 전" */
+    protected fun ago(at: Long): String {
+        val m = ((System.currentTimeMillis() - at) / 60_000L).coerceAtLeast(0L)
+        return when {
+            m < 1 -> "방금"
+            m < 60 -> "${m}분 전"
+            m < 60 * 24 -> "${m / 60}시간 전"
+            else -> "${m / (60 * 24)}일 전"
+        }
+    }
+
+    /**
+     * 맨 위에 두는 "최근 본" 한 줄. 앱을 껐다 켜도 마지막에 보던 만화로 바로 간다.
+     * 기록이 없으면 null. 오른쪽 "기록" 을 누르면 최근 본 목록 전체가 나온다.
+     */
+    protected fun recentCard(
+        bgColor: Int,
+        stroke: Int?,
+        titleColor: Int,
+        subColor: Int,
+        accent: Int,
+        ripple: Int,
+        radiusDp: Int = 14,
+    ): View? {
+        val e = store.recent.firstOrNull() ?: return null
+        return hrow().apply {
+            setPadding(dp(14), 0, dp(4), 0)
+            Ui.tappable(this, Ui.rounded(bgColor, radiusDp, ctx, stroke), ripple)
+            setOnClickListener { host.openRecent(e) }
+            val texts = vcol()
+            texts.addView(oneLine(text("최근 본 · ${ago(e.at)}" + if (e.backup) " · 예비" else "", 11.5f, accent, 700)))
+            texts.addView(oneLine(text(e.title + (e.label?.let { " $it" } ?: ""), 14.5f, titleColor, 700)))
+            addView(texts, grow())
+            val all = text("기록", 13f, subColor, 700).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(12), 0, dp(12), 0)
+                Ui.tappable(this, null, ripple)
+                setOnClickListener { host.showRecent() }
+            }
+            addView(all, LinearLayout.LayoutParams(WRAP, MATCH))
+        }
+    }
+
     protected fun emptyCard(bgColor: Int, stroke: Int?, titleColor: Int, subColor: Int): View = vcol().apply {
         gravity = Gravity.CENTER
         background = Ui.rounded(bgColor, 16, ctx, stroke)
@@ -307,6 +356,7 @@ private class TimelineScreen(ctx: Context, host: MainHost, store: Store) : MainS
     private val domainText: TextView
     private val rail: RailColumn
     private val checkLabel: TextView
+    private val recentSlot: LinearLayout
 
     init {
         val content = vcol().apply { setPadding(dp(20), dp(22), dp(20), dp(120)) }
@@ -345,6 +395,9 @@ private class TimelineScreen(ctx: Context, host: MainHost, store: Store) : MainS
             box(44, 44),
         )
         content.addView(domainRow, fill(4))
+
+        recentSlot = vcol()
+        content.addView(recentSlot, fill(10))
 
         rail = RailColumn(ctx, LINE)
         content.addView(rail, fill(18))
@@ -392,6 +445,10 @@ private class TimelineScreen(ctx: Context, host: MainHost, store: Store) : MainS
     override fun render() {
         domainText.text = SiteUrl.buildHost(store.domain)
         rail.removeAllViews()
+        recentSlot.removeAllViews()
+        recentCard(ROW, LINE, INK, DIM, ACCENT, RIPPLE_ON_LIGHT, 12)?.let {
+            recentSlot.addView(it, LinearLayout.LayoutParams(MATCH, dp(56)))
+        }
 
         val all = store.comics
         if (all.isEmpty()) {
@@ -651,6 +708,9 @@ private class IndexScreen(ctx: Context, host: MainHost, store: Store) : MainScre
         val q = search.text?.toString().orEmpty().trim()
 
         if (q.isEmpty()) {
+            recentCard(FIELD, PIN_LINE, TEXT, DIM, ACCENT, RIPPLE_ON_DARK)?.let {
+                list.addView(it, rowParams(56, 8))
+            }
             val fresh = all.filter { it.next == NextStatus.YES }
             if (fresh.isNotEmpty()) {
                 val head = hrow()
@@ -814,6 +874,7 @@ private class FeedScreen(ctx: Context, host: MainHost, store: Store) : MainScree
     private val quietLabel: TextView
     private val quietCard: LinearLayout
     private val checkLabel: TextView
+    private val recentSlot: LinearLayout
 
     init {
         val content = vcol().apply { setPadding(dp(16), dp(18), dp(16), dp(110)) }
@@ -858,6 +919,9 @@ private class FeedScreen(ctx: Context, host: MainHost, store: Store) : MainScree
         )
         head.addView(pill, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(6) })
         content.addView(head, fill())
+
+        recentSlot = vcol()
+        content.addView(recentSlot, fill(14))
 
         content.addView(text("새 소식", 13f, DIM, 700), fill(18))
         news = vcol().apply { setPadding(0, 0, 0, dp(2)) }
@@ -929,6 +993,11 @@ private class FeedScreen(ctx: Context, host: MainHost, store: Store) : MainScree
             fresh.isNotEmpty() -> "새 소식 ${fresh.size}개"
             all.all { it.next == NextStatus.UNKNOWN } -> "아직 확인 전"
             else -> "새 소식 없음"
+        }
+
+        recentSlot.removeAllViews()
+        recentCard(WHITE, null, INK, DIM, ACCENT, RIPPLE_ON_LIGHT, 16)?.let {
+            recentSlot.addView(it, LinearLayout.LayoutParams(MATCH, dp(58)))
         }
 
         news.removeAllViews()
