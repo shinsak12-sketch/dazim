@@ -59,7 +59,14 @@ data class RecentEntry(
  * 폰 안에만 저장한다. 서버도 DB도 쓰지 않는다.
  * 목록이 크지 않아 SharedPreferences + JSON 으로 충분하다.
  */
-class Store(context: Context) {
+class Store(
+    context: Context,
+    /**
+     * 정해진 목록만 쓸 때(1 또는 2). 아침 자동 확인은 앱 화면과 상관없이 늘 1번 목록을
+     * 봐야 해서 둔다. null 이면 화면에서 고른 목록([activeList])을 따른다.
+     */
+    private val fixedList: Int? = null,
+) {
 
     private val prefs = context.applicationContext.getSharedPreferences("toon", Context.MODE_PRIVATE)
 
@@ -104,12 +111,16 @@ class Store(context: Context) {
     }
 
     private val comicsKey: String
-        get() = if (activeList == 1) KEY_COMICS else KEY_COMICS_2
+        get() = if ((fixedList ?: activeList) == 1) KEY_COMICS else KEY_COMICS_2
 
     private object Keys {
         const val AUTO_SAVE = "auto_save_episode"
         const val MAIN_THEME = "main_theme"
         const val FEED_QUIET_OPEN = "feed_quiet_open"
+        const val DAILY_ON = "daily_check_on"
+        const val DAILY_HOUR = "daily_check_hour"
+        const val DAILY_MIN = "daily_check_min"
+        const val NOTIF_ASKED = "notif_permission_asked"
     }
 
     private val defaultDomain =
@@ -143,7 +154,7 @@ class Store(context: Context) {
 
     /** 최근 본 기록도 목록마다 따로 둔다. 숨긴 목록의 기록이 1번 목록에 보이면 안 된다. */
     private val recentKey: String
-        get() = if (activeList == 1) KEY_RECENT else KEY_RECENT_2
+        get() = if ((fixedList ?: activeList) == 1) KEY_RECENT else KEY_RECENT_2
 
     /** 최근 본 순서. 맨 앞이 가장 최근. 지운 만화는 뺀다. */
     val recent: List<RecentEntry>
@@ -288,6 +299,37 @@ class Store(context: Context) {
     var mainTheme: Int
         get() = prefs.getInt(Keys.MAIN_THEME, 0)
         set(value) = prefs.edit().putInt(Keys.MAIN_THEME, value).apply()
+
+    /** 매일 아침 자동 확인. 기본은 켜짐, 오전 9시. */
+    var dailyOn: Boolean
+        get() = prefs.getBoolean(Keys.DAILY_ON, true)
+        set(value) = prefs.edit().putBoolean(Keys.DAILY_ON, value).apply()
+    var dailyHour: Int
+        get() = prefs.getInt(Keys.DAILY_HOUR, 9)
+        set(value) = prefs.edit().putInt(Keys.DAILY_HOUR, value).apply()
+    var dailyMinute: Int
+        get() = prefs.getInt(Keys.DAILY_MIN, 0)
+        set(value) = prefs.edit().putInt(Keys.DAILY_MIN, value).apply()
+
+    /** 알림 권한을 한 번 물어봤는지. 거절한 사람에게 켤 때마다 다시 묻지 않으려고. */
+    var notifAsked: Boolean
+        get() = prefs.getBoolean(Keys.NOTIF_ASKED, false)
+        set(value) = prefs.edit().putBoolean(Keys.NOTIF_ASKED, value).apply()
+
+    /**
+     * 새 회차 확인 결과 하나를 반영한다. 다음 화 버튼이 살아 있으면 새 회차,
+     * 꺼져 있으면 최신. 결과가 없거나 버튼을 못 봤으면 실패.
+     * 화면에서 누른 확인과 아침 자동 확인이 같은 기준을 쓰도록 여기 둔다.
+     */
+    fun applyCheck(id: String, o: WebEpisodeCheck.Outcome?) {
+        when {
+            o == null -> setNext(id, NextStatus.FAILED, "확인하지 못했습니다")
+            o.error != null -> setNext(id, NextStatus.FAILED, o.error)
+            o.hasNext == true -> setNext(id, NextStatus.YES, null, null, o.nextPath)
+            o.hasNext == false -> setNext(id, NextStatus.NO)
+            else -> setNext(id, NextStatus.FAILED, "다음 화 버튼을 찾지 못했습니다")
+        }
+    }
 
     /** 알림 피드 화면에서 "조용한 만화" 칸을 펼쳐 둘지. */
     var feedQuietOpen: Boolean

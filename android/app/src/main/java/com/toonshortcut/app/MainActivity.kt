@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.app.TimePickerDialog
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.ViewGroup
@@ -18,6 +20,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import java.io.File
@@ -26,6 +29,17 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity(), MainHost {
+
+    companion object {
+        /** 알림을 눌러 들어왔을 때 바로 새 회차 확인을 돌린다. */
+        const val EXTRA_AUTO_CHECK = "auto_check"
+    }
+
+    /** 알림 권한 요청 창(안드로이드 13 이상). */
+    private val askNotif =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) toast("알림을 꺼 두면 아침 확인 결과가 뜨지 않습니다.")
+        }
 
     private lateinit var store: Store
 
@@ -77,12 +91,83 @@ class MainActivity : AppCompatActivity(), MainHost {
 
         applyTheme()
         handleShare(intent)
+
+        // 아침 자동 확인 알람을 건다. 업데이트나 설정 변경 뒤에도 늘 최신 시각으로.
+        DailyCheck.ensureChannels(this)
+        DailyCheck.schedule(this)
+        if (store.dailyOn) askNotifOnce()
+        handleAutoCheck(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShare(intent)
+        handleAutoCheck(intent)
+    }
+
+    /** "자동으로 확인하지 못했습니다" 알림을 누르고 들어오면 바로 확인한다. */
+    private fun handleAutoCheck(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_AUTO_CHECK, false) != true) return
+        intent.removeExtra(EXTRA_AUTO_CHECK)
+        frame.post { checkAll() }
+    }
+
+    /** 알림 권한은 한 번만 묻는다. 거절했으면 설정에서 켜야 한다. */
+    private fun askNotifOnce(force: Boolean = false) {
+        if (Build.VERSION.SDK_INT < 33 || DailyCheck.canNotify(this)) return
+        if (store.notifAsked && !force) return
+        store.notifAsked = true
+        askNotif.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun dailyLabel(): String {
+        val t = String.format(Locale.KOREA, "%02d:%02d", store.dailyHour, store.dailyMinute)
+        return if (store.dailyOn) "아침 알림: 매일 $t (켜짐)" else "아침 알림: 꺼짐"
+    }
+
+    /** 매일 아침 자동 확인 설정. */
+    private fun showDailyDialog() {
+        val t = String.format(Locale.KOREA, "%02d:%02d", store.dailyHour, store.dailyMinute)
+        val items = arrayOf(
+            if (store.dailyOn) "끄기" else "켜기",
+            "시간 바꾸기 (지금 $t)",
+            "지금 한 번 시험해 보기",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("매일 아침 새 회차 알림")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> {
+                        store.dailyOn = !store.dailyOn
+                        DailyCheck.schedule(this)
+                        if (store.dailyOn) {
+                            askNotifOnce(force = true)
+                            toast("매일 $t 에 확인해서 알려드립니다.")
+                        } else {
+                            toast("아침 알림을 껐습니다.")
+                        }
+                    }
+                    1 -> TimePickerDialog(this, { _, h, m ->
+                        store.dailyHour = h
+                        store.dailyMinute = m
+                        store.dailyOn = true
+                        DailyCheck.schedule(this)
+                        askNotifOnce(force = true)
+                        toast(String.format(Locale.KOREA, "매일 %02d:%02d 에 확인합니다.", h, m))
+                    }, store.dailyHour, store.dailyMinute, true).show()
+                    2 -> {
+                        if (!DailyCheck.canNotify(this)) {
+                            askNotifOnce(force = true)
+                            toast("알림을 허용한 뒤 다시 눌러 주세요.")
+                        } else {
+                            ContextCompat.startForegroundService(this, Intent(this, DailyCheckService::class.java))
+                            toast("확인을 시작했습니다. 끝나면 알림이 뜹니다.")
+                        }
+                    }
+                }
+            }
+            .show()
     }
 
     override fun onResume() {
@@ -232,16 +317,17 @@ class MainActivity : AppCompatActivity(), MainHost {
     }
 
     override fun showMore() {
-        val items = arrayOf("최근 본 기록", "화면 모양 바꾸기", "목록 내보내기", "목록 가져오기", "진단 기록 꺼내기", "도움말")
+        val items = arrayOf("최근 본 기록", dailyLabel(), "화면 모양 바꾸기", "목록 내보내기", "목록 가져오기", "진단 기록 꺼내기", "도움말")
         AlertDialog.Builder(this)
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> showRecent()
-                    1 -> showThemeDialog()
-                    2 -> exportList()
-                    3 -> showImportDialog()
-                    4 -> shareDiagnostics()
-                    5 -> AlertDialog.Builder(this)
+                    1 -> showDailyDialog()
+                    2 -> showThemeDialog()
+                    3 -> exportList()
+                    4 -> showImportDialog()
+                    5 -> shareDiagnostics()
+                    6 -> AlertDialog.Builder(this)
                         .setMessage(
                             "• 만화를 누르면 저장한 회차가 열립니다.\n" +
                                 "• 길게 누르면 수정·삭제 메뉴가 나옵니다.\n" +
@@ -372,20 +458,7 @@ class MainActivity : AppCompatActivity(), MainHost {
         for (c in comics) applyOne(c.id, byId[c.id])
     }
 
-    private fun applyOne(id: String, o: WebEpisodeCheck.Outcome?) {
-        when {
-            o == null ->
-                store.setNext(id, NextStatus.FAILED, "확인하지 못했습니다")
-            o.error != null ->
-                store.setNext(id, NextStatus.FAILED, o.error)
-            o.hasNext == true ->
-                store.setNext(id, NextStatus.YES, null, null, o.nextPath)
-            o.hasNext == false ->
-                store.setNext(id, NextStatus.NO)
-            else ->
-                store.setNext(id, NextStatus.FAILED, "다음 화 버튼을 찾지 못했습니다")
-        }
-    }
+    private fun applyOne(id: String, o: WebEpisodeCheck.Outcome?) = store.applyCheck(id, o)
 
     // ------------------------------------------------------------------ 대화상자
 
